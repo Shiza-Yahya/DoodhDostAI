@@ -1,4 +1,4 @@
-"""PART 1 — AI & Backend  (owner: Member 1)
+"""PART 1 — AI & Backend  (owner: Member 1 Shiza-Yahya)
 CONTRACT (names/args/returns are frozen):
   ask_assistant(question: str) -> str            simple URDU SCRIPT answer, always
   get_feed_advice(animal: str, milk_yield: float, feeds: dict) -> str   URDU SCRIPT; `feeds` = logic.calc_feed_plan(...)
@@ -9,6 +9,7 @@ RULES: (1) NEVER raise — on any error/timeout return the built-in backup answe
        (3) Do the maths in logic.py, not here — the AI only EXPLAINS numbers it is given.
        (4) Keys come from environment variables (see .env.example). Never commit keys.
 Implementations below are a first untested draft (no network in the skeleton build) — verify & improve."""
+ 
 import io
 import os
 import re

@@ -3,6 +3,8 @@ Pure Python/pandas. NO Streamlit, NO AI calls in this file.
 Public functions below are the CONTRACT: keep names, arguments and return shapes.
 Upgraded with input validation & edge-case guards so the app never crashes.
 """
+from math import isclose
+
 import pandas as pd
 from constants import (
     DATA_PATH,
@@ -63,7 +65,7 @@ def add_entry(df, animal, morning, evening, fat_percent, temp_c, date=None, spec
 
 
 def check_yield_drop(df) -> list:
-    """Compare each animal's LATEST day with its own average of the previous (up to 7) days.
+    """Compare each animal's latest entry with the mean of up to 7 prior records.
     Returns [] if no alerts, else a list of dicts:
       {"animal","today_litres","avg_litres","drop_pct","temp_c"}   (drop_pct e.g. 21.8)"""
     if df is None or df.empty:
@@ -79,7 +81,8 @@ def check_yield_drop(df) -> list:
             continue
         today_l = float(today["litres"])
         drop = (base - today_l) / base
-        if drop >= DROP_THRESHOLD:
+        # Floating-point arithmetic can put an exact 12% drop just below the threshold.
+        if drop >= DROP_THRESHOLD or isclose(drop, DROP_THRESHOLD, rel_tol=0.0, abs_tol=1e-12):
             alerts.append({
                 "animal": str(animal),
                 "today_litres": round(today_l, 1),
@@ -105,18 +108,18 @@ def calc_fair_rate(litres, fat_percent, snf_percent=DEFAULT_SNF) -> float:
 
 
 def calc_middleman_loss(litres, fat_percent, offered_rate, snf_percent=DEFAULT_SNF) -> dict:
-    """Compare dodhi's offered Rs/L with the fair rate.
-    Returns {"fair_rate","offered_rate","loss_per_litre","loss_per_day","loss_per_month"} (loss >= 0)."""
+    """Return the shortfall against the Dodhi's offer for one litre, one day, and 30 days."""
     litres_f = max(0.0, float(litres))
     offered_f = max(0.0, float(offered_rate))
-    fair = calc_rate_per_litre(fat_percent, snf_percent)
-    per_l = max(0.0, fair - offered_f)
+    fair_rate = calc_rate_per_litre(fat_percent, snf_percent)
+    loss_per_litre = max(0.0, round(fair_rate - offered_f, 2))
+    daily_loss = loss_per_litre * litres_f
     return {
-        "fair_rate": fair,
+        "fair_rate": fair_rate,
         "offered_rate": round(offered_f, 2),
-        "loss_per_litre": round(per_l, 2),
-        "loss_per_day": round(per_l * litres_f, 2),
-        "loss_per_month": round(per_l * litres_f * 30, 2),
+        "loss_per_litre": loss_per_litre,
+        "loss_per_day": round(daily_loss, 2),
+        "loss_per_month": round(daily_loss * 30, 2),
     }
 
 
@@ -135,10 +138,11 @@ def estimate_monthly_gain(df, offered_rate=DEFAULT_MIDDLEMAN_RATE) -> float:
 def calc_feed_plan(animal, milk_yield, daily_budget=None) -> dict:
     """Deterministic ration in kg for one animal. Concentrates (wanda, khal) are trimmed (not below
     MIN_CONCENTRATE_SHARE) if daily_budget (Rs) is tight; fodder/minerals are kept.
+    If the budget cannot cover the minimum ration, return it with within_budget=False.
     Returns {"animal","milk_yield","items":{key:{"name_ur","name_en","total_kg","morning_kg",
     "evening_kg","cost_rs"}},"total_cost_rs","budget_rs","within_budget"}."""
     yield_f = max(0.0, float(milk_yield))
-    budget_f = float(daily_budget) if (daily_budget is not None and float(daily_budget) > 0) else None
+    budget_f = float(daily_budget) if daily_budget is not None else None
 
     kg = dict(FEED_FIXED_KG)
     kg.update({k: v * yield_f for k, v in FEED_PER_LITRE_KG.items()})
@@ -153,22 +157,28 @@ def calc_feed_plan(animal, milk_yield, daily_budget=None) -> dict:
             kg[k] *= scale
         total = sum(cost(k) for k in kg)
 
-    items = {
-        k: {
-            "name_ur": FEED_ITEMS[k]["ur"],
-            "name_en": FEED_ITEMS[k]["en"],
-            "total_kg": round(v, 2),
-            "morning_kg": round(v / 2, 2),
-            "evening_kg": round(v / 2, 2),
-            "cost_rs": round(cost(k), 1),
+    items = {}
+    for key, amount in kg.items():
+        total_kg = round(amount, 6)
+        portion_kg = total_kg / 2
+        items[key] = {
+            "name_ur": FEED_ITEMS[key]["ur"],
+            "name_en": FEED_ITEMS[key]["en"],
+            "total_kg": total_kg,
+            "morning_kg": portion_kg,
+            "evening_kg": portion_kg,
+            "cost_rs": round(cost(key), 1),
         }
-        for k, v in kg.items()
-    }
+    within_budget = (
+        budget_f is None
+        or total <= budget_f
+        or isclose(total, budget_f, rel_tol=0.0, abs_tol=1e-9)
+    )
     return {
         "animal": str(animal),
         "milk_yield": round(yield_f, 1),
         "items": items,
         "total_cost_rs": round(total, 1),
         "budget_rs": budget_f,
-        "within_budget": (budget_f is None) or (total <= budget_f),
+        "within_budget": within_budget,
     }
